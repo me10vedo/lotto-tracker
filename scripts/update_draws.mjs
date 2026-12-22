@@ -2,8 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 const OUTPUT_PATH = path.resolve("draws.json");
-const API_URL = (round) =>
-  `https://www.dhlottery.co.kr/common.do?method=getLottoNumber&drwNo=${round}`;
 
 function loadExisting() {
   if (!fs.existsSync(OUTPUT_PATH)) return [];
@@ -13,38 +11,37 @@ function loadExisting() {
   return Array.isArray(parsed) ? parsed : [];
 }
 
-function isValidApiData(d) {
-  if (!d || d.returnValue !== "success") return false;
-  const nums = [d.drwtNo1, d.drwtNo2, d.drwtNo3, d.drwtNo4, d.drwtNo5, d.drwtNo6];
+function isValidNums(nums) {
+  if (!Array.isArray(nums) || nums.length !== 6) return false;
   if (nums.some((n) => typeof n !== "number" || n < 1 || n > 45)) return false;
-  if (new Set(nums).size !== 6) return false;
-  return true;
+  return new Set(nums).size === 6;
 }
 
-async function fetchRound(round) {
-  const res = await fetch(API_URL(round), {
+async function fetchFromApi(round) {
+  const url = `https://www.dhlottery.co.kr/common.do?method=getLottoNumber&drwNo=${round}`;
+  const res = await fetch(url, {
     headers: {
-      "User-Agent": "Mozilla/5.0 (compatible; LottoStatsBot/1.0)",
-      Accept: "application/json",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+      Accept: "application/json, text/plain, */*",
+      Referer: "https://www.dhlottery.co.kr/",
     },
   });
-  if (!res.ok) return null;
-  const data = await res.json();
-  if (!isValidApiData(data)) return null;
-
-  return {
-    round: data.drwNo,
-    date: data.drwNoDate,
-    nums: [
-      data.drwtNo1,
-      data.drwtNo2,
-      data.drwtNo3,
-      data.drwtNo4,
-      data.drwtNo5,
-      data.drwtNo6,
-    ].sort((a, b) => a - b),
-    bonus: data.bnusNo,
-  };
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`API HTTP ${res.status} (${text.slice(0, 80)})`);
+  }
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error(`API JSON 파싱 실패 (${text.slice(0, 80).replace(/\s+/g, " ")})`);
+  }
+  if (data.returnValue !== "success") return null;
+  const nums = [data.drwtNo1, data.drwtNo2, data.drwtNo3, data.drwtNo4, data.drwtNo5, data.drwtNo6]
+    .map(Number)
+    .sort((a, b) => a - b);
+  if (!isValidNums(nums)) return null;
+  return { round: Number(data.drwNo), date: data.drwNoDate, nums, bonus: Number(data.bnusNo) };
 }
 
 async function sleep(ms) {
@@ -54,43 +51,39 @@ async function sleep(ms) {
 async function main() {
   const existing = loadExisting();
   const map = new Map(existing.map((d) => [d.round, d]));
-  const startRound = existing.length
-    ? Math.max(...existing.map((d) => d.round)) + 1
-    : 1;
+  const startRound = existing.length ? Math.max(...existing.map((d) => d.round)) + 1 : 1;
 
-  console.log(`수집 시작: ${startRound}회차부터 확인...`);
+  console.log(`수집 시작: ${startRound}회차 (기존 ${existing.length}건)`);
 
   let round = startRound;
   let added = 0;
 
   while (true) {
     try {
-      const entry = await fetchRound(round);
+      const entry = await fetchFromApi(round);
       if (!entry) {
-        console.log(`${round}회차 미발표 또는 응답 종료. 수집 완료.`);
+        console.log(`${round}회차 데이터 없음/종료`);
         break;
       }
       map.set(entry.round, entry);
       added++;
-      if (added % 50 === 0) {
-        console.log(`${entry.round}회차까지 수집됨 (누적 ${map.size}개)`);
-      }
+      if (added % 100 === 0) console.log(`${entry.round}회차까지 수집 (누적 ${map.size}건)`);
       round++;
       await sleep(100);
     } catch (err) {
-      console.error(`${round}회차 요청 실패:`, err.message);
+      console.error(`${round}회차 오류:`, err.message);
       break;
     }
   }
 
-  if (added === 0 && existing.length > 0) {
-    console.log("새로 추가된 회차가 없습니다.");
+  if (added === 0) {
+    console.log("신규 수집 0건 - 기존 draws.json 유지");
     return;
   }
 
   const sorted = Array.from(map.values()).sort((a, b) => b.round - a.round);
   fs.writeFileSync(OUTPUT_PATH, JSON.stringify(sorted, null, 2), "utf-8");
-  console.log(`저장 완료: ${OUTPUT_PATH} (총 ${sorted.length}회차, 신규 ${added}건)`);
+  console.log(`저장 완료: 총 ${sorted.length}회차 (신규 ${added}건)`);
 }
 
 main();
