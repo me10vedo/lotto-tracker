@@ -1,0 +1,96 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>나의 로또</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f6fb;--card:#fff;--ink:#14213d;--line:#d7deea;--accent:#2447b3;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1524;--card:#19223a;--ink:#e8edf8;--line:#2e3a57;--accent:#5b7cf0;color-scheme:dark}}
+body{margin:0 auto;max-width:560px;padding:16px;background:var(--bg);color:var(--ink);font-family:'IBM Plex Sans KR',sans-serif}
+h1{font-size:1.5rem}
+button,select{font:inherit;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);cursor:pointer}
+button.on{background:var(--accent);color:#fff}button:disabled{opacity:.4}
+nav{display:flex;gap:6px;margin-bottom:16px}nav button{flex:1}
+.box{background:var(--card);border-radius:12px;padding:12px;margin:10px 0}
+.ball{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;margin:2px;font-weight:700;color:#111;border:0;padding:0;flex:none}
+.c0{background:#fbc400}.c1{background:#69c8f2}.c2{background:#ff7272}.c3{background:#b4b4bc}.c4{background:#b0d840}
+#pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(40px,1fr))}
+#pick .ball{opacity:.35}#pick .ball.on{opacity:1;outline:3px solid var(--ink)}
+.row{display:flex;align-items:center;gap:8px}.bar{height:14px;background:var(--accent);border-radius:4px}
+small{opacity:.7}
+</style></head><body>
+<h1>나의 로또</h1>
+<nav><button data-t="draw" class="on">번호 추첨</button><button data-t="freq">번호 빈도</button><button data-t="hist">회차별 번호</button></nav>
+<section id="draw">
+<p>고정할 번호를 0~5개 고르세요.</p><div id="pick"></div>
+<p><button id="go" class="on">1세트 추첨</button> <button id="reset">리셋</button></p>
+<div id="sets"></div>
+<small>추첨은 재미용이며, 어떤 방식도 당첨 확률을 높이지는 않습니다.</small>
+</section>
+<section id="freq" hidden>
+<select id="period"><option value="0">전체 회차</option><option value="12">최근 1년</option><option value="6">최근 6개월</option><option value="3">최근 3개월</option><option value="1">최근 1개월</option></select>
+<select id="sort"><option value="n">번호순</option><option value="c">많이 나온 순</option></select>
+<p><small id="info"></small></p><div id="bars"></div>
+</section>
+<section id="hist" hidden><div id="list">불러오는 중…</div></section>
+<script>
+const $=s=>document.querySelector(s), nums=Array.from({length:45},(_,i)=>i+1);
+const ball=n=>`<span class="ball c${Math.floor((n-1)/10)}">${n}</span>`;
+const fixed=new Set(); let sets=[], draws=[];
+
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
+  document.querySelectorAll('section').forEach(s=>s.hidden=s.id!==b.dataset.t);
+});
+
+nums.forEach(n=>{
+  const b=document.createElement('button');
+  b.className=`ball c${Math.floor((n-1)/10)}`; b.textContent=n;
+  b.onclick=()=>{
+    if(fixed.has(n)) fixed.delete(n); else if(fixed.size<5) fixed.add(n);
+    b.classList.toggle('on',fixed.has(n));
+  };
+  $('#pick').append(b);
+});
+
+const rand=m=>crypto.getRandomValues(new Uint32Array(1))[0]%m;
+function makeSet(){
+  const pool=nums.filter(n=>!fixed.has(n)), need=6-fixed.size, count={};
+  for(let t=0;t<1000;t++){
+    const p=[...pool];
+    for(let i=0;i<need;i++){const n=p.splice(rand(p.length),1)[0];count[n]=(count[n]||0)+1;}
+  }
+  const top=pool.map(n=>[n,count[n]||0,rand(1e9)]).sort((a,b)=>b[1]-a[1]||a[2]-b[2]).slice(0,need).map(x=>x[0]);
+  return [...fixed,...top].sort((a,b)=>a-b);
+}
+function showSets(){
+  $('#sets').innerHTML=sets.map((s,i)=>`<div class="box">${i+1}세트<br>${s.map(ball).join('')}</div>`).join('');
+  $('#go').disabled=sets.length>=5;
+  $('#go').textContent=sets.length>=5?'5세트 완료 (리셋하세요)':`${sets.length+1}세트 추첨`;
+}
+$('#go').onclick=()=>{if(sets.length<5){sets.push(makeSet());showSets();}};
+$('#reset').onclick=()=>{sets=[];showSets();};
+
+function showFreq(){
+  const m=+$('#period').value, from=new Date();
+  const day=from.getDate(); from.setDate(1); from.setMonth(from.getMonth()-m);
+  from.setDate(Math.min(day,new Date(from.getFullYear(),from.getMonth()+1,0).getDate()));
+  const use=m?draws.filter(d=>new Date(d.date)>=from):draws;
+  const c=nums.map(n=>[n,use.filter(d=>d.numbers.includes(n)).length]);
+  if($('#sort').value==='c') c.sort((a,b)=>b[1]-a[1]);
+  const max=Math.max(1,...c.map(x=>x[1]));
+  $('#info').textContent=`${use.length}개 회차 기준 (보너스 번호 제외)`;
+  $('#bars').innerHTML=c.map(([n,v])=>`<div class="row">${ball(n)}<div class="bar" style="width:${v/max*70}%"></div>${v}회</div>`).join('');
+}
+$('#period').onchange=$('#sort').onchange=showFreq;
+
+const get=u=>fetch(u,{cache:'no-store'}).then(r=>r.ok?r.json():[]).catch(()=>[]);
+async function load(){
+  const [remote,local]=await Promise.all([get('https://smok95.github.io/lotto/results/all.json'),get('data.json')]);
+  const map=new Map();
+  [...remote,...local].forEach(d=>map.set(d.draw_no,d));  // 내 data.json 우선
+  draws=[...map.values()].sort((a,b)=>b.draw_no-a.draw_no);
+  $('#list').innerHTML=draws.length?draws.map(d=>`<div class="box"><b>${d.draw_no}회</b> <small>${d.date.slice(0,10)}</small><br>${d.numbers.map(ball).join('')} + ${ball(d.bonus_no)}</div>`).join(''):'당첨번호를 불러오지 못했습니다. 새로고침해 주세요.';
+  showFreq();
+}
+load(); showSets();
+</script></body></html>
